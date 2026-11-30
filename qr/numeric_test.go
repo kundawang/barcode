@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+
+	"github.com/boombuler/barcode"
 )
 
 func Test_NumericEncoding(t *testing.T) {
@@ -34,7 +36,7 @@ func Test_NumericEncoding(t *testing.T) {
 
 	encode := Numeric.getEncoder()
 	for _, tt := range tests {
-		x, vi, err := encode(tt.content, H)
+		x, vi, err := encode(tt.content, H, barcode.NoECI)
 		if tt.wantErr != "" {
 			if err == nil || err.Error() != tt.wantErr {
 				t.Errorf("encode(%q) error = %v, want %q", tt.content, err, tt.wantErr)
