@@ -16,8 +16,45 @@ const FNC1 byte = 232
 
 // Encode returns a Datamatrix barcode for the given content and color scheme
 func EncodeWithColor(content string, color barcode.ColorScheme) (barcode.Barcode, error) {
-	data := encodeText(content)
+	return encodeCodewords(encodeText(content), content, color)
+}
 
+// Encode returns a Datamatrix barcode for the given content
+func Encode(content string) (barcode.Barcode, error) {
+	return EncodeWithColor(content, barcode.ColorScheme16)
+}
+
+// EncodeBinaryWithColor returns a Datamatrix barcode for the given bytes and
+// color scheme.
+//
+// The bytes are encoded as a single Base 256 segment, so every byte is stored
+// unchanged instead of going through the ASCII encodation of Encode, which
+// doubles the size of bytes above 127. This makes the barcode suitable for
+// binary payloads such as sensor readings.
+//
+// The content of the returned barcode is string(data), so it round-trips to
+// the given bytes.
+//
+// It returns an error if data is empty or too long for the largest symbol.
+func EncodeBinaryWithColor(data []byte, color barcode.ColorScheme) (barcode.Barcode, error) {
+	codewords, err := encodeBase256(data)
+	if err != nil {
+		return nil, err
+	}
+	return encodeCodewords(codewords, string(data), color)
+}
+
+// EncodeBinary returns a Datamatrix barcode for the given bytes.
+//
+// It returns an error if data is empty or too long for the largest symbol.
+func EncodeBinary(data []byte) (barcode.Barcode, error) {
+	return EncodeBinaryWithColor(data, barcode.ColorScheme16)
+}
+
+// encodeCodewords builds a barcode from already encoded data codewords. The
+// codewords are padded to the smallest symbol that holds them, extended with
+// error correction codewords and rendered. content is reported by the barcode.
+func encodeCodewords(data []byte, content string, color barcode.ColorScheme) (barcode.Barcode, error) {
 	var size *dmCodeSize
 	for _, s := range codeSizes {
 		if s.DataCodewords() >= len(data) {
@@ -38,9 +75,52 @@ func EncodeWithColor(content string, color barcode.ColorScheme) (barcode.Barcode
 	return nil, errors.New("unable to render barcode")
 }
 
-// Encode returns a Datamatrix barcode for the given content
-func Encode(content string) (barcode.Barcode, error) {
-	return EncodeWithColor(content, barcode.ColorScheme16)
+// maxBase256Length is the number of bytes the largest symbol holds in a single
+// Base 256 segment: 1558 data codewords less the latch and the two codewords
+// of the length field.
+const maxBase256Length = 1555
+
+// encodeBase256 encodes data as a single Base 256 segment, starting at the
+// beginning of the symbol.
+//
+// See ISO/IEC 16022:2006 §5.2.9 and Annex B, B.2.
+func encodeBase256(data []byte) ([]byte, error) {
+	if len(data) == 0 {
+		// A zero length field means "to the end of the symbol" and would make
+		// the segment indistinguishable from padding, so empty data can not be
+		// encoded this way.
+		return nil, errors.New("no data to encode")
+	}
+	if len(data) > maxBase256Length {
+		return nil, errors.New("too much data to encode")
+	}
+
+	codewords := make([]byte, 0, len(data)+4)
+	codewords = append(codewords, 231) // latch to Base 256
+	if len(data) <= 249 {
+		codewords = append(codewords, byte(len(data)))
+	} else {
+		codewords = append(codewords, byte(len(data)/250+249), byte(len(data)%250))
+	}
+	codewords = append(codewords, data...)
+
+	// The length field and the data are randomized by their 1-based position
+	// in the symbol. The latch is not randomized.
+	for i := 1; i < len(codewords); i++ {
+		codewords[i] = randomize255State(codewords[i], i+1)
+	}
+	return codewords, nil
+}
+
+// randomize255State randomizes a Base 256 codeword for its 1-based position
+// in the symbol, as ISO/IEC 16022:2006 §5.2.9 defines.
+func randomize255State(c byte, codewordPosition int) byte {
+	pseudoRandom := ((149 * codewordPosition) % 255) + 1
+	tmp := int(c) + pseudoRandom
+	if tmp <= 255 {
+		return byte(tmp)
+	}
+	return byte(tmp - 256)
 }
 
 func render(data []byte, size *dmCodeSize, color barcode.ColorScheme) *datamatrixCode {
