@@ -74,6 +74,30 @@ func Test_EncodeCTable(t *testing.T) {
 			"1100011101011") // Stop
 }
 
+// Test_ShiftNarrowsSingleControlChar covers a control character in the middle
+// of set B text: shifting to set A for the one rune is shorter than latching
+// to A and back again. "a", SOH, "b" fits in 79 modules instead of 90.
+func Test_ShiftNarrowsSingleControlChar(t *testing.T) {
+	testEncode(t, "a\x01b",
+		"11010010000"+ // Start B
+			"10010110000"+ // a
+			"11110100010"+ // <SHIFT>
+			"10010110000"+ // <SOH>
+			"10010000110"+ // b
+			"11011001100"+ // CheckSum == 0
+			"1100011101011") // Stop
+}
+
+// Test_ShortDigitRuns locks in how runs that cannot fill code set C pairs
+// behave: an odd digit run, and a single digit pair surrounded by letters.
+func Test_ShortDigitRuns(t *testing.T) {
+	// A single digit cannot fill a C pair, so it stays in its A/B set.
+	testEncode(t, "123", "11010010000"+"10011100110"+"11001110010"+"11001011100"+"10001100100"+"1100011101011")
+	// One pair is not worth a latch into C and back out, so "12" stays in
+	// set B between the letters.
+	testEncode(t, "a12b", "11010010000"+"10010110000"+"10011100110"+"11001110010"+"10010000110"+"10011001000"+"1100011101011")
+}
+
 func Test_shouldUseCTable(t *testing.T) {
 	if !shouldUseCTable([]rune{FNC1, '1', '2'}, startCSymbol) {
 		t.Error("[FNC1]12 failed")
