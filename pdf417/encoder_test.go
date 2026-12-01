@@ -145,7 +145,7 @@ func TestEncodeData(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := encodeData(tt.data, tt.columns, tt.rows, tt.level)
+			got := encodeData(tt.data, nil, tt.columns, tt.rows, tt.level)
 			if len(got) != tt.columns*tt.rows {
 				t.Fatalf("%d codewords, want %d to fill %dx%d", len(got), tt.columns*tt.rows, tt.columns, tt.rows)
 			}

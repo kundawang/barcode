@@ -16,6 +16,24 @@ const (
 // securityLevel should be between 0 and 8. The higher the number, the more
 // additional error-correction codes are added.
 func EncodeWithColor(data string, securityLevel byte, color barcode.ColorScheme) (barcode.Barcode, error) {
+	return encodeWithColor(data, securityLevel, color, nil)
+}
+
+// EncodeMacroWithColor works like EncodeWithColor but adds a Macro PDF417
+// control block so the symbol can be grouped with other segments carrying
+// the same file ID and ordered by their segment index. See MacroConfig for
+// the validation rules.
+//
+// The existing text, numeric and byte compaction and error correction are
+// unchanged; the control block codewords are appended to the data codewords.
+func EncodeMacroWithColor(data string, securityLevel byte, color barcode.ColorScheme, macro MacroConfig) (barcode.Barcode, error) {
+	if err := macro.validate(); err != nil {
+		return nil, err
+	}
+	return encodeWithColor(data, securityLevel, color, &macro)
+}
+
+func encodeWithColor(data string, securityLevel byte, color barcode.ColorScheme, macro *MacroConfig) (barcode.Barcode, error) {
 	if securityLevel >= 9 {
 		return nil, fmt.Errorf("invalid security level %d", securityLevel)
 	}
@@ -27,8 +45,27 @@ func EncodeWithColor(data string, securityLevel byte, color barcode.ColorScheme)
 		return nil, err
 	}
 
-	columns, rows := calcDimensions(len(dataWords), sl.ErrorCorrectionWordCount())
+	// The Macro PDF417 control block is kept separate from the payload so
+	// that padding codewords are inserted before it: the block must be the
+	// last data codewords of the symbol, ending exactly at the symbol
+	// length descriptor. See ISO/IEC 15438:2015 Annex H.
+	var macroBlock []int
+	if macro != nil {
+		macroBlock = macroControlBlock(*macro)
+	}
+
+	sourceWords := dataWords
+	if macroBlock != nil {
+		sourceWords = make([]int, 0, len(dataWords)+len(macroBlock))
+		sourceWords = append(sourceWords, dataWords...)
+		sourceWords = append(sourceWords, macroBlock...)
+	}
+
+	columns, rows := calcDimensions(len(sourceWords), sl.ErrorCorrectionWordCount())
 	if columns < minCols || columns > maxCols || rows < minRows || rows > maxRows {
+		if macro != nil {
+			return nil, fmt.Errorf("unable to fit data and macro control block in barcode")
+		}
 		return nil, fmt.Errorf("unable to fit data in barcode")
 	}
 
@@ -36,7 +73,7 @@ func EncodeWithColor(data string, securityLevel byte, color barcode.ColorScheme)
 	barcode.data = data
 	barcode.color = color
 
-	codeWords := encodeData(dataWords, columns, rows, sl)
+	codeWords := encodeData(dataWords, macroBlock, columns, rows, sl)
 
 	grid := [][]int{}
 	for i := 0; i < len(codeWords); i += columns {
@@ -75,20 +112,30 @@ func Encode(data string, securityLevel byte) (barcode.Barcode, error) {
 	return EncodeWithColor(data, securityLevel, barcode.ColorScheme16)
 }
 
+// EncodeMacro encodes data as a Macro PDF417 barcode carrying the given
+// control block. It is the Macro PDF417 counterpart of Encode.
+func EncodeMacro(data string, securityLevel byte, macro MacroConfig) (barcode.Barcode, error) {
+	return EncodeMacroWithColor(data, securityLevel, barcode.ColorScheme16, macro)
+}
+
 // encodeData returns the codewords of the PDF417 symbol matrix ready
 // for low-level encodation: padded data codewords for source data,
 // followed by error correction codewords.
-func encodeData(sourceData []int, columns int, rows int, sl securitylevel) []int {
+//
+// When macroBlock is non-empty, its codewords form the Macro PDF417
+// control block and any pad codewords are inserted between the source
+// data and the block, so the block stays the final data codewords.
+func encodeData(sourceData []int, macroBlock []int, columns int, rows int, sl securitylevel) []int {
 	// number of error correction codewords
 	k := sl.ErrorCorrectionWordCount()
-	// number of data codewords excluding padding and symbol length descriptor
-	m := len(sourceData)
+	// number of source data codewords excluding padding and symbol length descriptor
+	m := len(sourceData) + len(macroBlock)
 	// number of data codewords including padding and symbol length descriptor
 	// (c * r) = (n + k), so n = (c * r) - k
 	n := columns*rows - k
 
 	// Allocate data including error correction:
-	// <Symbol Length Descriptor> <Data Codewords> [Pad Codewords] <EC Codewords>
+	// <Symbol Length Descriptor> <Data Codewords> [Pad Codewords] <Macro Block> <EC Codewords>
 	data := make([]int, 0, n+k)
 	data = append(data, n)             // Symbol Length Descriptor
 	data = append(data, sourceData...) // Data Codewords
@@ -101,6 +148,10 @@ func encodeData(sourceData []int, columns int, rows int, sl securitylevel) []int
 	for i := 0; i < padCount; i++ {
 		data = append(data, padding_codeword)
 	}
+
+	// The Macro PDF417 control block follows the pads so it terminates the
+	// data codewords at the symbol length descriptor.
+	data = append(data, macroBlock...)
 
 	// §5.10: error correction codewords calculated from Symbol Length Descriptor, data, and pad.
 	return append(data, sl.Compute(data)...)
