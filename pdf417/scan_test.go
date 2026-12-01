@@ -45,6 +45,8 @@ type scanTest struct {
 	name  string
 	data  string
 	level byte
+	// compact selects Compact (Truncated) PDF417 instead of the standard symbol.
+	compact bool
 	// skip is set with a description about why a scan is expected to fail.
 	skip string
 }
@@ -95,6 +97,18 @@ var scanTests = []scanTest{
 
 	// The smallest symbol. ISO/IEC 15438:2015 §5.2.1 requires at least 3 rows.
 	{name: "dims/min-rows", data: "A", level: 0},
+
+	// Compact (Truncated) PDF417: each payload must decode identically from
+	// the narrower symbol (no right row indicator, single-module stop).
+	{name: "compact/text", data: "PDF417", level: 2, compact: true},
+	{name: "compact/upper", data: "HELLO WORLD", level: 2, compact: true},
+	{name: "compact/numeric", data: "00246812345678", level: 2, compact: true},
+	{name: "compact/long", data: "1234567890123456789012345678901234567890", level: 3, compact: true},
+	{name: "compact/utf8", data: "héllo wörld", level: 2, compact: true},
+	{name: "compact/bytes", data: "\x00\x01\x02\x80\xfe\xff", level: 2, compact: true},
+	{name: "compact/level0", data: "Security level", level: 0, compact: true},
+	{name: "compact/level8", data: "Security level", level: 8, compact: true},
+	{name: "compact/min-rows", data: "A", level: 0, compact: true},
 }
 
 func TestScanZXing(t *testing.T) {
@@ -103,12 +117,18 @@ func TestScanZXing(t *testing.T) {
 
 	for _, tt := range scanTests {
 		t.Run(tt.name, func(t *testing.T) {
-			bc, err := Encode(tt.data, tt.level)
+			var bc barcode.Barcode
+			var err error
+			if tt.compact {
+				bc, err = EncodeCompact(tt.data, tt.level)
+			} else {
+				bc, err = Encode(tt.data, tt.level)
+			}
 			if err != nil {
-				t.Fatalf("Encode(%q, %d): %v", tt.data, tt.level, err)
+				t.Fatalf("encode(%q, %d, compact=%t): %v", tt.data, tt.level, tt.compact, err)
 			}
 			if content := bc.Content(); content != tt.data {
-				t.Errorf("Encode(%q, %d).Content() = %q, want %q", tt.data, tt.level, content, tt.data)
+				t.Errorf("Content() = %q, want %q", content, tt.data)
 			}
 
 			pngData, err := encodeScanPNG(bc)

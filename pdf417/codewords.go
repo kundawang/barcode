@@ -1,7 +1,14 @@
 package pdf417
 
-const start_word = 0x1fea8
-const stop_word = 0x3fa29
+const (
+	start_word = 0x1fea8
+	stop_word  = 0x3fa29
+
+	// compact_stop_word is the Compact (Truncated) PDF417 stop pattern:
+	// a single black module following the final data codeword, which always
+	// ends on a white module (ISO/IEC 15438, Compact PDF417).
+	compact_stop_word = 1
+)
 
 var codewords = [][]int{
 	{

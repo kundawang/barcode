@@ -16,6 +16,35 @@ const (
 // securityLevel should be between 0 and 8. The higher the number, the more
 // additional error-correction codes are added.
 func EncodeWithColor(data string, securityLevel byte, color barcode.ColorScheme) (barcode.Barcode, error) {
+	return encode(data, securityLevel, color, false)
+}
+
+// Encodes the given data as PDF417 barcode.
+// securityLevel should be between 0 and 8. The higher the number, the more
+// additional error-correction codes are added.
+func Encode(data string, securityLevel byte) (barcode.Barcode, error) {
+	return EncodeWithColor(data, securityLevel, barcode.ColorScheme16)
+}
+
+// EncodeCompactWithColor encodes the given data and color scheme as a Compact
+// (Truncated) PDF417 barcode. Compact symbols omit the right row indicator
+// column and use the single-module stop pattern, making each row 34 modules
+// narrower than a standard symbol. The data codewords, left row indicator and
+// error correction stay valid, so readers supporting Compact PDF417 can
+// decode it. securityLevel should be between 0 and 8.
+func EncodeCompactWithColor(data string, securityLevel byte, color barcode.ColorScheme) (barcode.Barcode, error) {
+	return encode(data, securityLevel, color, true)
+}
+
+// EncodeCompact encodes the given data as a Compact (Truncated) PDF417 barcode
+// using the default color scheme. See EncodeCompactWithColor for details.
+// securityLevel should be between 0 and 8.
+func EncodeCompact(data string, securityLevel byte) (barcode.Barcode, error) {
+	return EncodeCompactWithColor(data, securityLevel, barcode.ColorScheme16)
+}
+
+// encode builds either a standard or Compact (Truncated) PDF417 symbol.
+func encode(data string, securityLevel byte, color barcode.ColorScheme, compact bool) (barcode.Barcode, error) {
 	if securityLevel >= 9 {
 		return nil, fmt.Errorf("invalid security level %d", securityLevel)
 	}
@@ -31,10 +60,6 @@ func EncodeWithColor(data string, securityLevel byte, color barcode.ColorScheme)
 	if columns < minCols || columns > maxCols || rows < minRows || rows > maxRows {
 		return nil, fmt.Errorf("unable to fit data in barcode")
 	}
-
-	barcode := new(pdfBarcode)
-	barcode.data = data
-	barcode.color = color
 
 	codeWords := encodeData(dataWords, columns, rows, sl)
 
@@ -56,23 +81,31 @@ func EncodeWithColor(data string, securityLevel byte, color barcode.ColorScheme)
 			rowCodes = append(rowCodes, getCodeword(table, word))
 		}
 
-		rowCodes = append(rowCodes, getCodeword(table, getRightCodeWord(rowNum, rows, columns, securityLevel)))
-		rowCodes = append(rowCodes, stop_word)
+		if compact {
+			// Compact PDF417: no right row indicator; single-module stop.
+			rowCodes = append(rowCodes, compact_stop_word)
+		} else {
+			rowCodes = append(rowCodes, getCodeword(table, getRightCodeWord(rowNum, rows, columns, securityLevel)))
+			rowCodes = append(rowCodes, stop_word)
+		}
 
 		codes = append(codes, rowCodes)
 	}
 
-	barcode.code = renderBarcode(codes)
-	barcode.width = (columns+4)*17 + 1
+	result := new(pdfBarcode)
+	result.data = data
+	result.color = color
+	result.code = renderBarcode(codes)
 
-	return barcode, nil
-}
+	if compact {
+		// start + left indicator + data columns, each 17 modules, plus the
+		// single-module stop.
+		result.width = (columns+2)*17 + 1
+	} else {
+		result.width = (columns+4)*17 + 1
+	}
 
-// Encodes the given data as PDF417 barcode.
-// securityLevel should be between 0 and 8. The higher the number, the more
-// additional error-correction codes are added.
-func Encode(data string, securityLevel byte) (barcode.Barcode, error) {
-	return EncodeWithColor(data, securityLevel, barcode.ColorScheme16)
+	return result, nil
 }
 
 // encodeData returns the codewords of the PDF417 symbol matrix ready
@@ -154,9 +187,13 @@ func renderBarcode(codes [][]int) *utils.BitList {
 	for _, row := range codes {
 		lastIdx := len(row) - 1
 		for i, col := range row {
-			if i == lastIdx {
+			switch {
+			case i == lastIdx && col == compact_stop_word:
+				// Compact PDF417 stop: a single black module.
+				bl.AddBits(col, 1)
+			case i == lastIdx:
 				bl.AddBits(col, 18)
-			} else {
+			default:
 				bl.AddBits(col, 17)
 			}
 		}
